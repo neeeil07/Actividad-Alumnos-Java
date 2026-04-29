@@ -4,96 +4,175 @@
  */
 package Controlador;
 
+import Modelo.Alumno;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+
 /**
  *
  * @author neils
  */
-import Modelo.Alumno;
-import java.io.BufferedReader;
-import java.io.BufferedWriter;
-import java.io.File;
-import java.io.FileReader;
-import java.io.FileWriter;
-
 public class GestorAlumnos {
 
-    private final String RUTA_ARCHIVO = "registro.txt";
+    private final String JDBC_URL = "jdbc:mysql://localhost:3306";
+    private final String JDBC_COMMU_OPT = "?useSSL=false&useTimezone=true&serverTimezone=UTC&allowPublicKeyRetrieval=true";
+    private final String JDBC_USER = "root";
+    private final String JDBC_PASSWORD = "";
+
+    private final String JDBC_DDBB = "instituto";
+    private final String JDBC_TABLE = "alumnos";
+    private final String JDBC_DDBB_TABLE = JDBC_DDBB + "." + JDBC_TABLE;
+
+    public GestorAlumnos() {
+        try {
+            Connection conn = connect();
+            disconnect(conn);
+        } catch (Exception e) {
+            System.out.println("Error inicializando base de datos: " + e.getMessage());
+        }
+    }
+
+    private Connection connect() throws SQLException {
+        Connection conn = DriverManager.getConnection(JDBC_URL + JDBC_COMMU_OPT, JDBC_USER, JDBC_PASSWORD);
+        createDB(conn);
+        createTable(conn);
+        return conn;
+    }
+
+    private void createDB(Connection conn) throws SQLException {
+        String instruction = "create database if not exists " + JDBC_DDBB + ";";
+        try (Statement stmt = conn.createStatement()) {
+            stmt.executeUpdate(instruction);
+        }
+    }
+
+    private void createTable(Connection conn) throws SQLException {
+        String query = "create table if not exists " + JDBC_DDBB_TABLE + "("
+                + "dni varchar(20) primary key, "
+                + "nombre varchar(50), "
+                + "apellido varchar(50), "
+                + "edad int, "
+                + "curso varchar(50));";
+        try (Statement stmt = conn.createStatement()) {
+            stmt.executeUpdate(query);
+        }
+    }
+
+    private void disconnect(Connection conn) throws SQLException {
+        if (conn != null) {
+            conn.close();
+        }
+    }
 
     public boolean agregarAlumno(Alumno a) throws Exception {
         if (buscarPorDni(a.getDni()) != null) {
-            return false;
+            return false; // Ya existe
         }
 
-        BufferedWriter bw = new BufferedWriter(new FileWriter(RUTA_ARCHIVO, true));
-        bw.write(a.toFileString());
-        bw.newLine();
-        bw.close();
-        return true;
+        Connection conn = null;
+        PreparedStatement instruction = null;
+        try {
+            conn = connect();
+            String sql = "INSERT INTO " + JDBC_DDBB_TABLE + " (dni, nombre, apellido, edad, curso) VALUES (?, ?, ?, ?, ?);";
+            instruction = conn.prepareStatement(sql);
+            instruction.setString(1, a.getDni());
+            instruction.setString(2, a.getNombre());
+            instruction.setString(3, a.getApellido());
+            instruction.setInt(4, a.getEdad());
+            instruction.setString(5, a.getCurso());
+            
+            int rows = instruction.executeUpdate();
+            return rows > 0;
+        } finally {
+            if (instruction != null) instruction.close();
+            disconnect(conn);
+        }
     }
 
     public String obtenerTodosLosAlumnos() throws Exception {
-        File archivo = new File(RUTA_ARCHIVO);
-        if (!archivo.exists()) {
-            return "El registro está vacío o no existe aún.";
-        }
-
-        BufferedReader br = new BufferedReader(new FileReader(archivo));
+        Connection conn = null;
+        Statement instruction = null;
+        ResultSet rs = null;
         StringBuilder sb = new StringBuilder();
-        String linea;
-
-        while ((linea = br.readLine()) != null) {
-            sb.append(linea).append("\n");
+        
+        try {
+            conn = connect();
+            instruction = conn.createStatement();
+            String sql = "SELECT * FROM " + JDBC_DDBB_TABLE + ";";
+            rs = instruction.executeQuery(sql);
+            
+            boolean isEmpty = true;
+            while (rs.next()) {
+                isEmpty = false;
+                String dni = rs.getString("dni");
+                String nombre = rs.getString("nombre");
+                String apellido = rs.getString("apellido");
+                int edad = rs.getInt("edad");
+                String curso = rs.getString("curso");
+                
+                sb.append(dni).append(";").append(nombre).append(";")
+                  .append(apellido).append(";").append(edad).append(";")
+                  .append(curso).append("\n");
+            }
+            
+            if (isEmpty) {
+                return "El registro está vacío o no existe aún.";
+            }
+            return sb.toString();
+        } finally {
+            if (rs != null) rs.close();
+            if (instruction != null) instruction.close();
+            disconnect(conn);
         }
-        br.close();
-        return sb.toString();
     }
 
     public String buscarPorDni(String dni) throws Exception {
-        File archivo = new File(RUTA_ARCHIVO);
-        if (!archivo.exists()) {
-            return null;
-        }
-
-        BufferedReader br = new BufferedReader(new FileReader(archivo));
-        String linea;
-        while ((linea = br.readLine()) != null) {
-            if (linea.startsWith(dni + ";")) {
-                br.close();
-                return linea;
+        Connection conn = null;
+        PreparedStatement instruction = null;
+        ResultSet rs = null;
+        
+        try {
+            conn = connect();
+            String sql = "SELECT * FROM " + JDBC_DDBB_TABLE + " WHERE dni = ?;";
+            instruction = conn.prepareStatement(sql);
+            instruction.setString(1, dni);
+            rs = instruction.executeQuery();
+            
+            if (rs.next()) {
+                String nombre = rs.getString("nombre");
+                String apellido = rs.getString("apellido");
+                int edad = rs.getInt("edad");
+                String curso = rs.getString("curso");
+                
+                return dni + ";" + nombre + ";" + apellido + ";" + edad + ";" + curso;
             }
+            return null;
+        } finally {
+            if (rs != null) rs.close();
+            if (instruction != null) instruction.close();
+            disconnect(conn);
         }
-        br.close();
-        return null;
     }
 
     public boolean eliminarPorDni(String dni) throws Exception {
-        File archivoOriginal = new File(RUTA_ARCHIVO);
-        File archivoTemp = new File("temp.txt");
-
-        if (!archivoOriginal.exists()) {
-            return false;
+        Connection conn = null;
+        PreparedStatement instruction = null;
+        
+        try {
+            conn = connect();
+            String sql = "DELETE FROM " + JDBC_DDBB_TABLE + " WHERE dni = ?;";
+            instruction = conn.prepareStatement(sql);
+            instruction.setString(1, dni);
+            
+            int rows = instruction.executeUpdate();
+            return rows > 0;
+        } finally {
+            if (instruction != null) instruction.close();
+            disconnect(conn);
         }
-
-        BufferedReader br = new BufferedReader(new FileReader(archivoOriginal));
-        BufferedWriter bw = new BufferedWriter(new FileWriter(archivoTemp));
-        String linea;
-        boolean borrado = false;
-
-        while ((linea = br.readLine()) != null) {
-            if (!linea.startsWith(dni + ";")) {
-                bw.write(linea);
-                bw.newLine();
-            } else {
-                borrado = true;
-            }
-        }
-
-        br.close();
-        bw.close();
-
-        if (archivoOriginal.delete()) {
-            archivoTemp.renameTo(archivoOriginal);
-        }
-        return borrado;
     }
 }
